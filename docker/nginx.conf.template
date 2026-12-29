@@ -1,0 +1,67 @@
+# Rendered by envsubst at container start. Only the env vars defined in the image
+# (${API_UPSTREAM}, ${NGINX_RESOLVER}) are substituted; nginx variables such as
+# $uri are left untouched by the official entrypoint.
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    absolute_redirect off;
+
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+
+    # Security headers (see the snippet for the CSP TODO). add_header is only
+    # inherited by locations that define no add_header of their own, so the
+    # snippet is included again in each of those locations.
+    include /etc/nginx/snippets/security-headers.conf;
+
+    # Runtime DNS resolution so nginx starts even if the API host is not resolvable yet.
+    # 127.0.0.11 is Docker's embedded DNS. Override NGINX_RESOLVER for other platforms
+    # (e.g. a public resolver on Cloud Run) or do not use the /api proxy there.
+    resolver ${NGINX_RESOLVER} valid=30s ipv6=off;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Backend API. No add_header here, so the server-level security headers are inherited.
+    location /api/ {
+        # Variable without URI part: nginx forwards the original request URI unchanged.
+        set $api_upstream ${API_UPSTREAM};
+        proxy_pass $api_upstream;
+        proxy_ssl_server_name on;
+        proxy_http_version 1.1;
+        proxy_set_header Host $proxy_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Slow LLM calls
+        proxy_read_timeout 120s;
+    }
+
+    # Fingerprinted assets: cache forever.
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # index.html must always be revalidated so new deploys are picked up.
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # SPA fallback.
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+}

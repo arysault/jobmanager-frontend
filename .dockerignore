@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+.git
+.github
+.claude
+.rtk
+.env
+.env.*
+!.env.example
+playwright-report
+test-results
+playwright/.cache
+*.log
+.DS_Store
+Dockerfile
+.dockerignore
